@@ -15,6 +15,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
+from gemini_webapi.constants import MODEL_HEADER_KEY
+from gemini_webapi.types import AvailableModel
 
 import app_settings
 import core_engine
@@ -50,6 +52,34 @@ class FakeGemini:
             yield SimpleNamespace(text_delta="آزمایشی")
         finally:
             self.stream_closed = True
+
+
+def model_variant(model_id, label):
+    return AvailableModel(model_id=model_id, model_name="same-legacy-name",
+                          display_name=label, description="", capacity=4)
+
+
+class UpstreamModelWireTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pinned_wrapper_builds_distinct_outbound_model_headers(self):
+        class CapturedBeforeNetwork(BaseException):
+            pass
+
+        model_ids = []
+
+        class MockTransport:
+            def stream(self, method, url, *, headers, **options):
+                model_ids.append(json.loads(headers[MODEL_HEADER_KEY])[4])
+                raise CapturedBeforeNetwork
+
+        client = core_engine.GeminiClient()
+        client._running = True  # Never initialize a real session in this test.
+        client.access_token = "offline-test-only"
+        client.client = MockTransport()
+        for model_id in ("neon-test-id", "carbon-test-id"):
+            with self.assertRaises(CapturedBeforeNetwork):
+                async for _ in client._generate(prompt="test", model=model_variant(model_id, "Same")):
+                    self.fail("Mock transport should stop before a response")
+        self.assertEqual(model_ids, ["neon-test-id", "carbon-test-id"])
 
 
 class BrandingAssetTests(unittest.TestCase):
@@ -429,6 +459,23 @@ class DesktopStreamTests(IsolatedData, unittest.TestCase):
         self.assertTrue(self.bridge.finish_chat_stream(stream_id))
         self.assertTrue(self.bridge.read_chat_stream(stream_id)["missing"])
 
+    def test_settings_selection_reaches_the_desktop_gemini_stream_by_id(self):
+        neon = model_variant("neon-test-id", "Gemini Neon")
+        carbon = model_variant("carbon-test-id", "Gemini Carbon")
+        self.fake.list_models = lambda: [neon, carbon]
+        self.assertEqual({row["id"] for row in self.bridge.get_available_models()},
+                         {"neon-test-id", "carbon-test-id"})
+        for variant in (neon, carbon):
+            with self.subTest(model=variant.model_id):
+                self.assertTrue(self.bridge.save_config_key("model", variant.model_id)["success"])
+                start = self.bridge.start_chat_stream("Which model?", True)
+                events = self.read_until(start["stream_id"], "done")
+                self.assertTrue(events[-1]["success"])
+                sent = self.fake.calls[-1][1]["model"]
+                self.assertIs(sent, variant)
+                self.assertEqual(json.loads(sent.model_header[MODEL_HEADER_KEY])[4], variant.model_id)
+                self.assertTrue(self.bridge.finish_chat_stream(start["stream_id"]))
+
     def test_stream_errors_are_reported_and_cleaned_up(self):
         async def failed_stream(prompt, model, *, chat=False):
             raise core_engine.EngineError("simulated stream failure", 502, "upstream_error")
@@ -573,7 +620,33 @@ class ProxyTests(IsolatedData, unittest.TestCase):
             })
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(base64.b64decode(result.json()["data"][0]["b64_json"]), payload)
-        generate.assert_awaited_once_with("Draw a small red square", model=None)
+        generate.assert_awaited_once_with("Draw a small red square", model=proxy_service.Model.UNSPECIFIED)
+
+    def test_api_default_override_and_explicit_auto_use_the_right_model(self):
+        neon = model_variant("neon-test-id", "Gemini Neon")
+        carbon = model_variant("carbon-test-id", "Gemini Carbon")
+        self.fake.list_models = lambda: [neon, carbon]
+        app_settings.update_config({"model": neon.model_id})
+        base = {"messages": [{"role": "user", "content": "Hello"}]}
+        cases = [
+            ("/v1/chat/completions", {}, neon.model_id, neon),
+            ("/v1/chat/completions", {"model": carbon.model_id}, carbon.model_id, carbon),
+            ("/v1/chat/completions", {"model": "auto"}, "auto", proxy_service.Model.UNSPECIFIED),
+            ("/v1/messages", {"model": "claude-compatibility"}, neon.model_id, neon),
+        ]
+        for path, extra, expected_id, expected_model in cases:
+            with self.subTest(path=path, extra=extra):
+                response = self.client.post(path, json=base | extra)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["model"], expected_id)
+                self.assertIs(self.fake.calls[-1][1]["model"], expected_model)
+
+        previous_count = len(self.fake.calls)
+        self.fake.list_models = lambda: [carbon]
+        unavailable = self.client.post("/v1/chat/completions", json=base)
+        self.assertEqual(unavailable.status_code, 404, unavailable.text)
+        self.assertEqual(unavailable.json()["error"]["code"], "model_not_found")
+        self.assertEqual(len(self.fake.calls), previous_count)
 
     def test_openai_real_stream_and_usage(self):
         result = self.client.post("/v1/chat/completions", json={

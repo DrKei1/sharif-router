@@ -1,0 +1,4 @@
+-r requirements.txt
+# Native Linux desktop rendering; the Windows dependency set is unchanged.
+QtPy==2.4.3
+PyQt6-WebEngine==6.140.1

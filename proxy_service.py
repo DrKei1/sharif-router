@@ -19,7 +19,7 @@ from gemini_webapi.constants import Model
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app_settings import DEFAULT_API_KEY, load_config
-from core_engine import EngineError, GeminiCoreEngine
+from core_engine import EngineError, GeminiCoreEngine, configured_model
 from usage_stats import estimate_tokens
 
 
@@ -486,8 +486,13 @@ def select_model(body, anthropic):
     model = body.get("model", "gemini-web")
     if not isinstance(model, str) or not model:
         raise invalid("Model must be a non-empty string.")
-    if model in ("gemini-web", "auto"):
-        return model, None
+    if model == "auto":
+        return model, Model.UNSPECIFIED
+    if model in ("gemini-web", "gemini-web-image") or (anthropic and model.startswith("claude-")):
+        configured = configured_model(load_config())
+        if configured is Model.UNSPECIFIED:
+            return ("gemini-web" if model.startswith("claude-") else model), configured
+        return (configured.model_name if isinstance(configured, Model) else configured), configured
     if any(model == item["id"] for item in engine.get_available_models()):
         return model, model
     if model in MODEL_ALIASES:
@@ -495,8 +500,6 @@ def select_model(body, anthropic):
     if model in LEGACY_MODELS:
         selected = LEGACY_MODELS[model]
         return selected.model_name, selected
-    if anthropic and model.startswith("claude-"):
-        return "gemini-web", None
     raise EngineError("This model is unavailable on the Gemini Web proxy.", 404, "model_not_found")
 
 

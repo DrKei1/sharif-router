@@ -26,6 +26,7 @@ window.pywebview = {api: {
     active_account: qa.account, active_account_email: qa.account ? qa.email : "",
     metrics: {uptime: "00:00:10", is_connected: !!qa.account},
   }),
+  save_config_key: async (key, value) => (config[key] = value, {success: true}),
   save_all_settings: async settings => (
     Object.assign(config, settings),
     {success: true, message: "Saved", restart_required: config.port !== 8163}
@@ -317,6 +318,8 @@ def main():
         assert "نمایش کنسول (برای عیب‌یابی و نمایش لاگ‌ها)" in page.locator("#setting-show-console").evaluate("el => el.parentElement.innerText")
         expect(page.locator("#setting-model option")).to_have_count(3)
         page.locator("#setting-model").select_option("gemini-two")
+        expect(page.locator("#model-feedback")).to_contain_text("مدل برای درخواست بعدی اعمال شد")
+        assert page.evaluate("async () => (await window.pywebview.api.get_config()).model") == "gemini-two"
         page.locator("#setting-api-key").fill("new-local-key")
         page.locator("#setting-language").select_option("en")
         page.locator("#setting-theme").select_option("dark")

@@ -48,6 +48,11 @@ class EngineError(Exception):
         self.code = code
 
 
+def configured_model(config):
+    selection = config["model"]
+    return Model.__members__.get(selection, selection)
+
+
 def set_console_visibility(visible):
     if os.name != "nt":
         return
@@ -180,11 +185,21 @@ class GeminiCoreEngine:
     def _client_models(client):
         list_models = getattr(client, "list_models", None)
         models = list_models() if list_models else None
-        return {
-            model.model_name or model.model_id: model
-            for model in models or []
-            if model.is_available and valid_option("model", model.model_name or model.model_id)
-        }
+        models_by_id = {}
+        for model in models or []:
+            key = getattr(model, "model_id", "") or model.model_name
+            if model.is_available and valid_option("model", key):
+                models_by_id[key] = model
+        return models_by_id
+
+    @classmethod
+    def _find_client_model(cls, client, selection):
+        models = cls._client_models(client)
+        if selection in models:
+            return models[selection]
+        # Previously saved names stay usable, but never guess between variants.
+        matches = [model for model in models.values() if model.model_name == selection]
+        return matches[0] if len(matches) == 1 else None
 
     @staticmethod
     def _saved_models(profile):
@@ -213,6 +228,8 @@ class GeminiCoreEngine:
         models = {}
         for account_models in self._models_by_account().values():
             models.update(account_models)
+        if self.client:
+            models.update({key: model.display_name or key for key, model in self._client_models(self.client).items()})
         return [{"id": key, "label": models[key]} for key in sorted(models)]
 
     async def refresh_available_models(self):
@@ -498,11 +515,29 @@ class GeminiCoreEngine:
                     yield account["name"]
 
     def _generation_options(self, config, model):
+        selected = configured_model(config) if model is None else model
         return {
-            "model": model if model is not None else Model.__members__.get(config["model"], config["model"]),
+            "model": selected,
             "temporary": config["temporary_chat"],
             "deep_research": config["deep_research"],
         }
+
+    def _model_accounts(self, config, selected):
+        if not isinstance(selected, str):
+            yield from self._attempt_accounts(config)
+            return
+        if not self.active_account:
+            raise EngineError("ابتدا یک حساب گوگل اضافه کنید.", 401, "account_required")
+        active = self.active_account
+        # Always check the live active client before relying on its disk catalog.
+        yield active
+        for name, models in self._models_by_account().items():
+            if name != active and (selected in models or config["fallback_enabled"]):
+                yield name
+
+    @staticmethod
+    def _missing_model():
+        return EngineError("مدل انتخاب‌شده در حساب‌های متصل در دسترس نیست؛ فهرست مدل‌ها را تازه کنید.", 404, "model_not_found")
 
     async def generate_image(self, prompt, model=None):
         """Generate an image through Gemini Web and return its bytes and MIME type."""
@@ -519,13 +554,14 @@ class GeminiCoreEngine:
             last_error = None
             images = []
             try:
-                for name in self._attempt_accounts(config):
+                for name in self._model_accounts(config, selected):
                     try:
                         if name != self.active_account or not self.client:
                             await self._activate(name)
                         if isinstance(selected, str):
-                            available = self._client_models(self.client).get(selected)
+                            available = self._find_client_model(self.client, selected)
                             if available is None:
+                                last_error = self._missing_model()
                                 continue
                             options["model"] = available
                         output = await self.client.generate_content(prompt, **options)
@@ -589,7 +625,7 @@ class GeminiCoreEngine:
         return session_key in self.api_chat_sessions
 
     def _api_chat_session(self, session_key, model):
-        model_key = getattr(model, "model_name", None) or getattr(model, "name", None) or str(model)
+        model_key = getattr(model, "model_id", None) or getattr(model, "model_name", None) or str(model)
         cached = self.api_chat_sessions.get(session_key)
         if cached and cached[0] == model_key:
             self.api_chat_sessions.move_to_end(session_key)
@@ -612,21 +648,14 @@ class GeminiCoreEngine:
             completed = False
             last_error = None
             try:
-                accounts = self._attempt_accounts(config)
-                if isinstance(selected, str):
-                    catalog = self._models_by_account()
-                    accounts = iter(sorted(
-                        (name for name, models in catalog.items() if selected in models),
-                        key=lambda name: name != self.active_account,
-                    ))
-                    last_error = EngineError("مدل انتخاب‌شده در حساب‌های متصل در دسترس نیست.", 404, "model_not_found")
-                for name in accounts:
+                for name in self._model_accounts(config, selected):
                     try:
                         if name != self.active_account or not self.client:
                             await self._activate(name)
                         if isinstance(selected, str):
-                            available = self._client_models(self.client).get(selected)
+                            available = self._find_client_model(self.client, selected)
                             if available is None:
+                                last_error = self._missing_model()
                                 continue
                             options["model"] = available
                         if api_session_key:

@@ -6,7 +6,7 @@ import queue
 import sys
 import threading
 from concurrent.futures import TimeoutError
-from contextlib import aclosing
+from contextlib import aclosing, nullcontext
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,7 +17,7 @@ import uvicorn
 import proxy_service
 from app_settings import BUNDLE_DIR, DATA_DIR, load_config, update_config
 from browser_login import login_browser
-from core_engine import EngineError, set_console_visibility
+from core_engine import EngineError, configured_model, set_console_visibility
 from integrations import IntegrationsManager
 from usage_stats import clear_usage, get_usage
 
@@ -83,7 +83,7 @@ class AppApiBridge:
         try:
             if not isinstance(changes, dict) or "active_account" in changes:
                 raise ValueError("تنظیمات نامعتبر است.")
-            if "model" in changes and changes["model"] != "UNSPECIFIED":
+            if "model" in changes and changes["model"] not in ("UNSPECIFIED", load_config()["model"]):
                 if all(changes["model"] != option["id"] for option in self.engine.get_available_models()):
                     raise ValueError("مدل انتخاب‌شده در حساب‌های متصل پیدا نشد.")
             config = update_config(changes)
@@ -112,11 +112,11 @@ class AppApiBridge:
             return {"reply": reply, "latency": latency, "success": True}
         return {"reply": result["message"], "latency": None, "success": False, "code": result.get("code")}
 
-    async def _produce_chat_stream(self, state, prompt, use_history):
+    async def _produce_chat_stream(self, state, prompt, use_history, model):
         success = False
         cancelled = False
         try:
-            async with aclosing(self.engine.stream_message(prompt, None, chat=use_history is True)) as output:
+            async with aclosing(self.engine.stream_message(prompt, model, chat=use_history is True)) as output:
                 async for delta in output:
                     state["events"].put({"type": "delta", "text": delta})
             success = True
@@ -136,13 +136,14 @@ class AppApiBridge:
         if len(prompt) > 400_000:
             return {"success": False, "message": "متن درخواست از حد مجاز طولانی‌تر است."}
 
+        model = configured_model(load_config())
         stream_id = uuid4().hex
         state = {"events": queue.Queue(), "task": None}
         with self.chat_streams_lock:
             self.chat_streams[stream_id] = state
 
         async def schedule():
-            state["task"] = asyncio.create_task(self._produce_chat_stream(state, prompt, use_history))
+            state["task"] = asyncio.create_task(self._produce_chat_stream(state, prompt, use_history, model))
             await asyncio.sleep(0)
 
         try:
@@ -374,7 +375,7 @@ def main():
     server_thread = threading.Thread(target=serve, name="local-api", daemon=True)
     server_thread.start()
 
-    webview.create_window(
+    window = webview.create_window(
         title="Gemini Web - تیم برنامه‌نویسی شریف",
         url=os.fspath(BUNDLE_DIR / "ui" / "index.html"),
         js_api=AppApiBridge(server, server_thread),
@@ -384,7 +385,15 @@ def main():
         background_color="#f8faf9",
     )
     try:
-        webview.start(gui="edgechromium", debug=False, icon=os.fspath(BUNDLE_DIR / "ui" / "assets" / "app.ico"))
+        renderer = "edgechromium"
+        bridge = nullcontext()
+        if sys.platform.startswith("linux"):
+            from linux_webview import qt_csp_bridge
+
+            renderer = "qt"
+            bridge = qt_csp_bridge(window)
+        with bridge:
+            webview.start(gui=renderer, debug=False, icon=os.fspath(BUNDLE_DIR / "ui" / "assets" / "app.ico"))
     finally:
         server.should_exit = True
         server_thread.join(timeout=8)

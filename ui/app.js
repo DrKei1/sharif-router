@@ -28,6 +28,8 @@ let usageKey;
 let usagePoints;
 let usageRevision = 0;
 let savedModel = "UNSPECIFIED";
+let modelSave = Promise.resolve(true);
+let modelSelection = 0;
 let autoRefreshedModels = false;
 let diagnosticAccounts = [];
 
@@ -188,7 +190,7 @@ async function navigate(name, focus = true) {
     }
     if (name === "settings") {
       const models = await invoke("get_available_models");
-      showModelOptions(models, id("setting-model").value === "UNSPECIFIED" ? savedModel : id("setting-model").value);
+      showModelOptions(models, id("setting-model").value || savedModel);
       if (!autoRefreshedModels && status?.online) {
         autoRefreshedModels = true;
         void withButton(id("refresh-models"), refreshModelOptions);
@@ -499,6 +501,9 @@ async function sendChat() {
   let streamError;
   let completed = false;
   try {
+    if (!await modelSelectionReady()) {
+      throw new Error(t("مدل جدید ذخیره نشد. مدل را دوباره انتخاب کن.", "The new model was not saved. Choose it again."));
+    }
     const started = await invoke("start_chat_stream", prompt, true);
     if (!started.success) throw new Error(started.message || t("شروع پاسخ ممکن نشد.", "Could not start the response."));
     streamId = started.stream_id;
@@ -584,6 +589,7 @@ const settingsFields = {
 
 function showSettings(config) {
   savedModel = config.model || "UNSPECIFIED";
+  showModelOptions([], savedModel);
   for (const [key, name] of Object.entries(settingsFields)) {
     const field = id(name);
     if (key === "model") continue;
@@ -599,8 +605,46 @@ function showModelOptions(models, preferred) {
     const label = model.label === model.id ? model.id : `${model.label} · ${model.id}`;
     return new Option(label, model.id);
   }));
-  field.value = models.some(model => model.id === preferred) ? preferred : automatic.value;
-  showFeedback(id("model-feedback"), models.length ? "" : t("هنوز مدلی از حساب‌ها دریافت نشده است.", "No account models have been found yet."));
+  const available = preferred === automatic.value || models.some(model => model.id === preferred);
+  if (!available && preferred) {
+    const pending = new Option(t("مدل ذخیره‌شده: ", "Saved model: ") + preferred, preferred);
+    pending.disabled = true;
+    field.add(pending);
+  }
+  field.value = preferred || automatic.value;
+  const message = !available && preferred
+    ? t("مدل ذخیره‌شده در فهرست فعلی نیست. فهرست را تازه کن یا مدل دیگری بگیر.", "The saved model is not in this catalog. Refresh or choose another model.")
+    : models.length ? "" : t("هنوز مدلی از حساب‌ها دریافت نشده است.", "No account models have been found yet.");
+  showFeedback(id("model-feedback"), message);
+}
+
+function saveModelChoice() {
+  const field = id("setting-model");
+  const requested = field.value;
+  const revision = ++modelSelection;
+  modelSave = modelSave.then(async () => {
+    try {
+      const result = await invoke("save_config_key", "model", requested);
+      if (!result?.success) throw new Error(result?.message);
+      savedModel = requested;
+      if (revision === modelSelection) {
+        showFeedback(id("model-feedback"), t("مدل برای درخواست بعدی اعمال شد.", "Model saved for the next request."));
+        integrationInfo = undefined;
+        void loadIntegrations().catch(() => {});
+      }
+      return true;
+    } catch (error) {
+      if (revision === modelSelection) {
+        if (![...field.options].some(option => option.value === savedModel)) {
+          field.add(new Option(savedModel, savedModel));
+        }
+        field.value = savedModel;
+        showFeedback(id("model-feedback"), errorMessage(error), true);
+        toast(errorMessage(error), true);
+      }
+      return false;
+    }
+  });
 }
 
 async function refreshModelOptions() {
@@ -618,16 +662,27 @@ async function refreshModelOptions() {
   }
 }
 
+async function modelSelectionReady() {
+  let pending, success;
+  do {
+    pending = modelSave;
+    success = await pending;
+  } while (pending !== modelSave);
+  // Report a failed model change once rather than silently using the old model.
+  if (!success) modelSave = Promise.resolve(true);
+  return success;
+}
+
 async function saveSettings() {
   const changes = {};
   for (const [key, name] of Object.entries(settingsFields)) {
+    if (key === "model") continue; // This field is applied independently on change.
     const field = id(name);
     changes[key] = field.type === "checkbox" ? field.checked :
       field.type === "number" ? field.valueAsNumber : field.value;
   }
   const result = await invoke("save_all_settings", changes);
   if (result.success) {
-    savedModel = changes.model;
     applyAppearance(changes);
     renderHome();
     integrationInfo = undefined;
@@ -866,6 +921,7 @@ id("open-api-settings").addEventListener("click", async () => {
   await navigate("settings", false);
   if (view === "settings") id("local-api-settings-title").focus();
 });
+id("setting-model").addEventListener("change", saveModelChoice);
 id("refresh-models").addEventListener("click", event => withButton(event.currentTarget, refreshModelOptions));
 for (const button of all("[data-client]")) button.addEventListener("click", async () => {
   await navigate("integrations", false);
