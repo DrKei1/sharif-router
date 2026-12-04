@@ -1,0 +1,6 @@
+fastapi==0.136.0
+playwright==1.65.2
+pywebview==6.2.1
+uvicorn==0.44.0
+# Project-tested wrapper revision. An existing sibling checkout can also be installed locally.
+gemini-webapi @ git+https://github.com/leoplanello/Gemini-API-Wrapper.git@cd7a93ea97e1211dbaee0f79f6195ceecf79ded2

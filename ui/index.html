@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <title>Gemini Web</title>
+  <link rel="icon" href="assets/sharif-api.png" type="image/png">
+  <link rel="preload" href="fonts/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Gemini Web">
+      <button type="button" class="brand" data-view="home" aria-label="Gemini Web">
+        <img class="brand-logo" id="app-logo" src="assets/sharif-api.png" alt="">
+        <span>Gemini Web</span>
+      </button>
+      <nav class="navigation" aria-label="منوی اصلی / Main menu">
+        <button type="button" class="nav-button" data-view="home" aria-current="page">
+          <span class="nav-icon material-icon" aria-hidden="true">home</span><span data-en="Dashboard">داشبورد</span>
+        </button>
+        <button type="button" class="nav-button" data-view="chat" id="chat-nav" hidden>
+          <span class="nav-icon material-icon" aria-hidden="true">auto_awesome</span><span data-en="Chat with Gemini">چت با Gemini</span>
+        </button>
+        <button type="button" class="nav-button" data-view="accounts" id="accounts-nav" hidden>
+          <span class="nav-icon material-icon" aria-hidden="true">group</span><span data-en="Accounts">حساب‌ها</span>
+        </button>
+        <button type="button" class="nav-button" data-view="integrations">
+          <span class="nav-icon material-icon" aria-hidden="true">hub</span><span data-en="Integrations">اتصال به برنامه‌ها</span>
+        </button>
+        <details class="settings-menu" id="settings-menu">
+          <summary class="nav-button"><span class="nav-icon material-icon" aria-hidden="true">settings</span><span data-en="Settings">تنظیمات</span></summary>
+          <div class="settings-links">
+            <button type="button" class="nav-button" data-view="settings"><span class="nav-icon material-icon" aria-hidden="true">tune</span><span data-en="General">عمومی</span></button>
+            <button type="button" class="nav-button" data-view="diagnostics"><span class="nav-icon material-icon" aria-hidden="true">science</span><span data-en="Diagnostics">آزمایش اتصال</span></button>
+            <button type="button" class="nav-button" data-view="logs"><span class="nav-icon material-icon" aria-hidden="true">description</span><span data-en="Logs">سوابق</span></button>
+            <button type="button" class="nav-button" data-view="about"><span class="nav-icon material-icon" aria-hidden="true">auto_awesome</span><span data-en="About the software">دربارهٔ نرم‌افزار</span></button>
+          </div>
+        </details>
+      </nav>
+    </aside>
+
+    <main class="workspace" id="workspace">
+      <section id="view-home" class="view">
+        <div class="panel-view dashboard" id="dashboard">
+          <header class="view-header">
+            <h1 id="dashboard-title" tabindex="-1" data-en="Dashboard">داشبورد</h1>
+            <p class="dashboard-account" id="dashboard-account" dir="auto"></p>
+          </header>
+          <section class="connection-banner" id="connection-banner" role="status" aria-live="polite" aria-atomic="true">
+            <span class="spinner" id="connection-spinner" aria-hidden="true"></span>
+            <span class="material-icon connection-icon" id="connection-icon" aria-hidden="true" hidden>error</span>
+            <p id="connection-message" data-en="Checking Google account connection. Please wait…">در حال بررسی اتصال حساب‌های Google؛ لطفاً منتظر بمانید…</p>
+            <button type="button" class="button quiet" id="connection-action" hidden data-en="Retry">تلاش دوباره</button>
+          </section>
+          <section class="dashboard-card usage-card" aria-labelledby="usage-title">
+            <header class="view-header">
+              <h2 id="usage-title" data-en="Usage">مصرف</h2>
+              <div class="usage-filters">
+                <div class="usage-mode">
+                  <label class="sr-only" for="usage-metric" data-en="Usage metric">معیار مصرف</label>
+                  <select id="usage-metric">
+                    <option value="tokens" data-en="Estimated tokens">توکن تخمینی</option>
+                    <option value="characters" data-en="Characters">کاراکتر</option>
+                    <option value="words" data-en="Words">کلمه</option>
+                  </select>
+                  <div class="usage-toggles">
+                    <label><input type="checkbox" id="usage-input" checked><span data-en="Input">ورودی</span></label>
+                    <label><input type="checkbox" id="usage-output" checked><span data-en="Output">خروجی</span></label>
+                  </div>
+                </div>
+                <label class="sr-only" for="usage-period" data-en="Usage period">بازهٔ مصرف</label>
+                <select id="usage-period">
+                  <option value="day" data-en="Today">امروز</option>
+                  <option value="week" data-en="Last 7 days" selected>۷ روز اخیر</option>
+                  <option value="month" data-en="Last 30 days">۳۰ روز اخیر</option>
+                  <option value="all" data-en="All time">همهٔ روزها</option>
+                </select>
+              </div>
+              <details class="usage-menu" id="usage-menu">
+                <summary class="icon-button"><span aria-hidden="true">⋮</span><span class="sr-only" data-en="Usage options">گزینه‌های مصرف</span></summary>
+                <div class="usage-menu-panel">
+                  <button type="button" class="button quiet" id="clear-usage" data-en="Clear usage statistics">پاک‌کردن آمار</button>
+                </div>
+              </details>
+            </header>
+            <p class="usage-summary" id="usage-summary" hidden><strong id="usage-total"></strong> <span id="usage-unit"></span> <span class="usage-direction" id="usage-direction" hidden></span></p>
+            <p class="form-feedback" id="usage-feedback" role="status" hidden></p>
+            <figure class="usage-figure" id="usage-figure" hidden>
+              <div class="usage-scale" aria-hidden="true"><span id="usage-maximum"></span><span>0</span></div>
+              <div class="usage-scroll" tabindex="0">
+                <div class="usage-columns" id="usage-columns" role="group" aria-labelledby="usage-title"></div>
+              </div>
+              <figcaption id="usage-point" aria-live="polite"></figcaption>
+            </figure>
+          </section>
+          <div class="dashboard-links">
+          <section class="dashboard-card dashboard-api" aria-labelledby="local-api-title">
+            <header class="view-header">
+              <h2 id="local-api-title"><span class="material-icon" aria-hidden="true">code</span> <span data-en="Local API">API محلی</span></h2>
+              <div class="actions">
+                <span class="api-status" id="api-status" data-en="Active">فعال</span>
+                <button type="button" class="icon-button" id="open-api-settings"><span class="material-icon" aria-hidden="true">settings</span><span class="sr-only" data-en="Local API settings">تنظیمات API محلی</span></button>
+              </div>
+            </header>
+            <dl class="api-details">
+              <div><dt data-en="Base URL">آدرس API</dt><dd><code dir="ltr" id="dashboard-api-url"></code></dd><button type="button" class="button secondary" data-copy="openai_compatible.base_url" data-en="Copy URL">کپی آدرس</button></div>
+              <div><dt data-en="API key">کلید API</dt><dd><code dir="ltr" id="dashboard-api-key"></code></dd><button type="button" class="button secondary" data-copy="openai_compatible.api_key" data-en="Copy key">کپی کلید</button></div>
+              <div><dt data-en="Model">مدل</dt><dd><code dir="ltr" id="dashboard-api-model"></code></dd></div>
+            </dl>
+          </section>
+          <section class="dashboard-card dashboard-clients" aria-labelledby="dashboard-integrations-title">
+            <h2 id="dashboard-integrations-title"><span class="material-icon" aria-hidden="true">hub</span> <span data-en="Integrations">اتصال به برنامه‌ها</span></h2>
+            <div class="client-links">
+              <button type="button" class="button secondary" data-client="opencode"><img class="client-logo opencode-light" src="assets/opencode-light.svg" alt=""><img class="client-logo opencode-dark" src="assets/opencode-dark.svg" alt="">OpenCode</button>
+              <button type="button" class="button secondary" data-client="chatgpt"><img class="client-logo chatgpt-logo" src="assets/chatgpt.svg" alt="">ChatGPT</button>
+              <button type="button" class="button secondary" data-client="claude"><img class="client-logo" src="assets/claude-code.png" alt="">Claude Code</button>
+              <button type="button" class="button secondary" data-client="custom"><span class="material-icon" aria-hidden="true">code</span><span data-en="Custom app">برنامهٔ دلخواه</span></button>
+            </div>
+          </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-chat" hidden>
+        <div class="chat-view" id="chat-view">
+          <header class="view-header">
+            <h1 data-en="Chat with Gemini">چت با جمینای</h1>
+            <button type="button" class="button secondary" id="new-chat" hidden><span class="material-icon" aria-hidden="true">add</span><span data-en="New chat">چت جدید</span></button>
+          </header>
+          <div class="chat-scroll" id="chat-scroll">
+            <div class="chat-empty" id="chat-empty">
+              <div class="chat-mark material-icon" aria-hidden="true">auto_awesome</div>
+              <h2 data-en="How can I help?">چطور می‌تونم کمکت کنم؟</h2>
+              <div class="suggestions">
+                <button type="button" class="suggestion" data-prompt="learn" data-en="Explain something">یه چیز یاد بگیرم</button>
+                <button type="button" class="suggestion" data-prompt="write" data-en="Help me write">کمک برای نوشتن</button>
+                <button type="button" class="suggestion" data-prompt="ideas" data-en="Find ideas">ایده پیدا کنم</button>
+              </div>
+            </div>
+            <div class="chat-messages" id="chat-messages" role="log" aria-live="polite"></div>
+          </div>
+          <form id="chat-form" class="composer">
+            <label for="chat-input" class="sr-only" data-en="Message">پیام</label>
+            <textarea id="chat-input" rows="2" dir="auto" placeholder="پیامت را بنویس…" data-en-placeholder="Write a message…"></textarea>
+            <button type="submit" class="button primary" id="send-btn"><span id="send-btn-label" data-en="Send">ارسال</span></button>
+          </form>
+          <p class="form-feedback" id="chat-feedback" role="status" hidden></p>
+        </div>
+      </section>
+
+      <section id="view-accounts" class="view panel-view" hidden>
+        <header class="view-header">
+          <h1 tabindex="-1" data-en="Accounts">حساب‌ها</h1>
+          <button type="button" class="button primary" id="add-account"><span class="material-icon" aria-hidden="true">person_add</span><span data-en="Add account">افزودن حساب</span></button>
+        </header>
+        <div id="account-list" class="account-list"></div>
+      </section>
+
+      <section id="view-settings" class="view panel-view settings-page" hidden>
+        <header class="view-header"><h1 tabindex="-1" data-en="Settings">تنظیمات</h1></header>
+        <form id="panel-settings" class="settings">
+          <fieldset>
+            <legend><span class="material-icon" aria-hidden="true">palette</span> <span data-en="Appearance">ظاهر برنامه</span></legend>
+            <div class="fields">
+              <label><span data-en="Language">زبان</span><select id="setting-language"><option value="fa">فارسی</option><option value="en">English</option></select></label>
+              <label><span data-en="Theme">پوسته</span><select id="setting-theme"><option value="light" data-en="Light">روشن</option><option value="dark" data-en="Dark">تاریک</option></select></label>
+            </div>
+          </fieldset>
+          <fieldset id="local-api-settings">
+            <legend tabindex="-1" id="local-api-settings-title"><span class="material-icon" aria-hidden="true">code</span> <span data-en="Local API">API محلی</span></legend>
+            <div class="fields">
+              <label><span data-en="Host">میزبان محلی</span><select id="setting-host" dir="ltr"><option value="127.0.0.1">127.0.0.1</option><option value="localhost">localhost</option></select></label>
+              <label><span data-en="Port">پورت</span><input id="setting-port" type="number" dir="ltr" min="1" max="65535" step="1" required></label>
+              <label><span data-en="API key">کلید API</span><input id="setting-api-key" dir="ltr" autocomplete="off" pattern="[A-Za-z0-9._~\-]+" maxlength="160" required></label>
+              <label><span data-en="Default model">مدل پیش‌فرض</span><select id="setting-model"><option value="UNSPECIFIED" data-en="Auto">خودکار</option></select></label>
+            </div>
+            <div class="actions model-actions"><button type="button" class="button secondary" id="refresh-models" data-en="Refresh account models">به‌روزرسانی مدل‌های حساب‌ها</button><p class="form-feedback" id="model-feedback" role="status" hidden></p></div>
+            <label class="check"><input type="checkbox" id="setting-show-console"><span data-en="Show console (for troubleshooting and viewing logs)">نمایش کنسول (برای عیب‌یابی و نمایش لاگ‌ها)</span></label>
+          </fieldset>
+          <fieldset>
+            <legend><span class="material-icon" aria-hidden="true">auto_awesome</span> <span data-en="Gemini">جمینای</span></legend>
+            <div class="fields">
+              <label><span data-en="Messages kept in context">تعداد پیام در حافظهٔ چت</span><input id="setting-history" dir="ltr" type="number" min="0" max="10" step="1" required></label>
+            </div>
+            <label class="check"><input type="checkbox" id="setting-deep-research"><span data-en="Deep Research">تحقیق عمیق</span></label>
+            <label class="check"><input type="checkbox" id="setting-temporary-chat"><span data-en="Temporary chats">گفتگوی موقت</span></label>
+            <label class="check"><input type="checkbox" id="setting-fallback"><span data-en="Try a second account when the active account hits its limit">استفاده از حساب دوم وقتی سهمیهٔ حساب فعال تمام شد</span></label>
+            <label class="check"><input type="checkbox" id="setting-log-content"><span data-en="Include chat excerpts in local logs">ثبت بخشی از متن گفتگو در لاگ محلی</span></label>
+          </fieldset>
+          <div class="form-actions">
+            <button type="submit" class="button primary" id="save-settings"><span class="material-icon" aria-hidden="true">save</span><span data-en="Save settings">ذخیرهٔ تنظیمات</span></button>
+            <p class="form-feedback" id="settings-feedback" role="status" hidden></p>
+          </div>
+        </form>
+      </section>
+
+      <section id="view-integrations" class="view panel-view settings-page" hidden>
+        <header class="view-header"><h1 tabindex="-1" data-en="Integrations">اتصال به برنامه‌ها</h1></header>
+        <div class="integrations">
+          <article class="integration">
+            <div><h2 class="client-title" id="client-opencode" tabindex="-1"><img class="client-logo opencode-light" src="assets/opencode-light.svg" alt=""><img class="client-logo opencode-dark" src="assets/opencode-dark.svg" alt="">OpenCode</h2><p id="opencode-path" dir="ltr"></p></div>
+            <div class="actions">
+              <button type="button" class="button secondary" data-integration="install_opencode" data-en="Configure automatically">پیکربندی خودکار</button>
+              <button type="button" class="button quiet" id="open-opencode-config" data-integration="open_opencode_config" data-en="Open config file">باز کردن فایل پیکربندی</button>
+              <button type="button" class="button quiet" data-integration="uninstall_opencode" id="remove-opencode" data-en="Remove">حذف</button>
+            </div>
+          </article>
+          <article class="integration">
+            <div><h2 class="client-title" id="client-chatgpt" tabindex="-1"><img class="client-logo chatgpt-logo" src="assets/chatgpt.svg" alt="">ChatGPT</h2><p id="openai-endpoint" dir="ltr"></p><p id="openai-key" dir="ltr"></p></div>
+            <div class="actions">
+              <button type="button" class="button secondary" data-copy="openai_compatible.base_url" data-en="Copy URL">کپی آدرس</button>
+              <button type="button" class="button quiet" data-integration="install_chatgpt" data-en="Create config file">ساخت فایل تنظیمات</button>
+            </div>
+          </article>
+          <article class="integration">
+            <div><h2 class="client-title" id="client-claude" tabindex="-1"><img class="client-logo" src="assets/claude-code.png" alt="">Claude Code / Anthropic</h2><p id="anthropic-endpoint" dir="ltr"></p><p data-en="Text requests are supported.">درخواست‌های متنی پشتیبانی می‌شوند.</p></div>
+            <div class="actions">
+              <button type="button" class="button secondary" data-copy="claude_code.env_powershell" data-en="Copy command">کپی دستور</button>
+              <button type="button" class="button quiet" data-integration="install_claude_code" data-en="Create launcher">ساخت فایل اجرا</button>
+            </div>
+          </article>
+          <article class="custom-integration" aria-labelledby="client-custom">
+            <h2 class="client-title" id="client-custom" tabindex="-1"><span class="material-icon" aria-hidden="true">code</span><span data-en="Custom app">اتصال به برنامهٔ دلخواه</span></h2>
+            <p data-en="In your app, select an OpenAI-compatible provider and enter these values. Keep Gemini Web running while you use the local API.">در برنامهٔ دلخواه، گزینهٔ سازگار با OpenAI (OpenAI Compatible) را انتخاب کنید و مقادیر زیر را وارد کنید. هنگام استفاده از API محلی، Gemini Web را باز نگه دارید.</p>
+            <dl class="api-details">
+              <div><dt data-en="Base URL">آدرس API</dt><dd><code dir="ltr" id="custom-api-url"></code></dd><button type="button" class="button secondary" data-copy="openai_compatible.base_url" data-en="Copy URL">کپی آدرس</button></div>
+              <div><dt data-en="API key">کلید API</dt><dd><code dir="ltr" id="custom-api-key"></code></dd><button type="button" class="button secondary" data-copy="openai_compatible.api_key" data-en="Copy key">کپی کلید</button></div>
+              <div><dt data-en="Model">مدل</dt><dd><code dir="ltr" id="custom-api-model"></code></dd><button type="button" class="button secondary" data-copy="openai_compatible.model" data-en="Copy model">کپی مدل</button></div>
+            </dl>
+          </article>
+        </div>
+      </section>
+
+      <section id="view-diagnostics" class="view panel-view settings-page" hidden>
+        <header class="view-header"><h1 tabindex="-1" data-en="Diagnostics">آزمایش اتصال</h1></header>
+        <div>
+          <dl class="diagnostics">
+            <div><dt data-en="Local API">سرور محلی</dt><dd id="diag-server"></dd></div>
+            <div><dt data-en="Google account">حساب گوگل</dt><dd id="diag-account"></dd></div>
+            <div><dt data-en="Last response time">زمان آخرین پاسخ</dt><dd id="diag-latency"></dd></div>
+            <div><dt data-en="Successful requests">درخواست‌های موفق</dt><dd id="diag-requests"></dd></div>
+          </dl>
+          <form class="test-form" id="test-form">
+            <label><span data-en="Account to test">حساب برای آزمایش</span><select id="test-account" disabled></select></label>
+            <label><span data-en="Test message">پیام آزمایشی</span><input id="test-input" dir="auto" value="سلام، خوبی؟" required></label>
+            <button type="submit" class="button primary" id="test-send" data-en="Run test" disabled>اجرای آزمایش</button>
+          </form>
+          <p id="test-status" class="form-feedback" role="status" hidden></p>
+          <div class="test-results" id="test-reply" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section id="view-logs" class="view panel-view settings-page" hidden>
+        <header class="view-header"><h1 tabindex="-1" data-en="Logs">سوابق</h1></header>
+        <section class="transcript-panel" id="chat-transcript-panel" aria-labelledby="transcript-title">
+          <header class="view-header">
+            <h2 class="transcript-title" id="transcript-title">
+              <svg class="transcript-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path><path d="M4.5 5.5 7 5"></path></svg>
+              <span data-en="Recent app chat and API messages">پیام‌های اخیر چت و API</span>
+            </h2>
+            <button type="button" class="button quiet" id="clear-chat-transcript" data-en="Clear conversation history">پاک‌کردن تاریخچهٔ گفتگو</button>
+          </header>
+          <p class="history-scope" data-en="Stored only on this device; nothing is uploaded or synced. In-app chat stores each user message and Gemini reply. API calls store only the latest user message and its reply for the endpoint shown, not the repeated prior messages array. Temporary chats are not saved.">تاریخچه فقط روی این دستگاه ذخیره می‌شود و بارگذاری یا همگام‌سازی نمی‌شود. چت داخلی پیام‌های کاربر و پاسخ Gemini را نگه می‌دارد؛ از هر درخواست API فقط آخرین پیام کاربر و پاسخ آن برای endpoint نمایش‌داده‌شده ثبت می‌شود، نه آرایهٔ پیام‌های قبلی که دوباره فرستاده شده است. پیام‌های حالت گفتگوی موقت ذخیره نمی‌شوند.</p>
+          <p class="form-feedback" id="transcript-feedback" role="status" hidden></p>
+          <div class="transcript-list" id="transcript-list" role="list"></div>
+        </section>
+        <div>
+          <div class="actions">
+            <button type="button" class="button secondary" id="refresh-logs"><span class="material-icon" aria-hidden="true">refresh</span><span data-en="Refresh">به‌روزرسانی</span></button>
+            <button type="button" class="button quiet" id="clear-logs"><span class="material-icon" aria-hidden="true">delete</span><span data-en="Clear logs">پاک‌کردن سوابق</span></button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th data-en="Time">زمان</th><th data-en="Account">حساب</th><th data-en="Latency">زمان پاسخ</th><th data-en="Result">نتیجه</th><th data-en="Message">پیام</th><th data-en="Reply">پاسخ</th></tr></thead>
+              <tbody id="log-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section id="view-about" class="view panel-view settings-page" hidden>
+        <header class="view-header"><h1 tabindex="-1" data-en="About the software">دربارهٔ نرم‌افزار</h1></header>
+        <article class="about-card">
+          <p>
+            <span data-en="This software is a project by the">این نرم‌افزار یکی از پروژه‌های</span>
+            <strong data-en="Sharif Programming Team">تیم برنامه‌نویسی شریف</strong>
+            <span data-en="and provides access to Gemini through a local API. You can chat with Gemini in the app or connect it to tools such as OpenCode, Claude Code, and other OpenAI-compatible clients.">است و برای فراهم کردن دسترسی به Gemini از طریق یک API محلی طراحی شده است. می‌توانید از داخل برنامه با Gemini گفتگو کنید یا آن را به ابزارهایی مانند OpenCode، Claude Code و دیگر کلاینت‌های سازگار با OpenAI متصل کنید.</span>
+          </p>
+          <p data-en="The dashboard brings together account management, connection tests, and usage statistics. Visit the team's website for software releases and announcements.">داشبورد برنامه، مدیریت حساب‌ها، آزمایش اتصال و بررسی آمار مصرف را در یک محیط یکپارچه فراهم می‌کند. برای پیگیری نسخه‌های جدید و اطلاعیه‌های نرم‌افزار می‌توانید به وب‌سایت تیم مراجعه کنید.</p>
+          <div class="about-credit">
+            <h2 data-en="Software design and development">طراحی و توسعهٔ نرم‌افزار</h2>
+            <p><bdi dir="rtl">محمدرضا کیوانلو</bdi> · <span data-en="Sharif Programming Team">تیم برنامه‌نویسی شریف</span></p>
+          </div>
+          <a class="button primary about-update" href="https://sharifteam.ir/" target="_blank" rel="noopener noreferrer"><span class="material-icon" aria-hidden="true">refresh</span><span data-en="Software updates">به‌روزرسانی نرم‌افزار</span></a>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="login-dialog" aria-labelledby="login-title" aria-describedby="login-description login-vpn-note">
+    <form id="login-form" novalidate>
+      <header class="dialog-header">
+        <h2 id="login-title" data-en="Add account">افزودن حساب</h2>
+        <button type="button" class="icon-button" id="close-login" aria-label="بستن / Close"><span class="material-icon" aria-hidden="true">close</span></button>
+      </header>
+      <p class="dialog-description" id="login-description">
+        <span data-en="Gemini will open in your browser.">صفحهٔ Gemini در مرورگر باز می‌شود.</span>
+        <span id="login-add-note" data-en="Sign in with your Google Account and your account will be added to the app automatically.">با حساب گوگل خود وارد شوید تا حسابتان به‌طور خودکار به برنامه اضافه شود.</span>
+        <span id="login-existing-note" data-en="Sign in with your Google Account." hidden>با حساب گوگل خود وارد شوید.</span>
+      </p>
+      <p class="dialog-description" id="login-vpn-note">
+        <strong data-en="Connect to a system-wide VPN before continuing.">پیش از ادامه، به یک VPN با تونل کل سیستم وصل شوید.</strong>
+        <span data-en="You can use the">برای این کار می‌توانید از</span>
+        <a href="https://github.com/Windscribe/Desktop-App/releases/latest" target="_blank" rel="noopener noreferrer" data-en="Windscribe desktop app">نسخهٔ دسکتاپ Windscribe</a><span data-en="."> استفاده کنید.</span>
+      </p>
+      <div id="login-progress" class="login-progress" role="status" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <p id="login-progress-text"></p>
+      </div>
+      <p id="login-error" class="form-feedback error" role="alert" hidden></p>
+      <footer class="dialog-footer">
+        <button type="submit" class="button primary" id="start-login" data-en="Continue">ادامه</button>
+        <button type="button" class="button quiet" id="cancel-login" data-en="Cancel">انصراف</button>
+      </footer>
+    </form>
+  </dialog>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>
+
