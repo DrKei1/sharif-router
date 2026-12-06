@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections import OrderedDict
 from contextlib import aclosing, asynccontextmanager, closing
 from datetime import datetime
 from pathlib import Path
@@ -699,6 +700,59 @@ class ProxyTests(IsolatedData, unittest.TestCase):
         self.assertEqual(self.client.post(path, headers={"Origin": "https://example.invalid"}, json={}).status_code, 403)
         self.assertEqual(self.client.get("/", headers={"Host": "example.invalid"}).status_code, 400)
         self.assertNotIn("account", self.client.get("/").json())
+
+    @staticmethod
+    def opencode_write_tool():
+        return {"type": "function", "function": {"name": "write", "parameters": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+            "required": ["path", "content"],
+        }}}
+
+    def test_opencode_v2_accepts_one_explicit_fenced_call_and_v1_path_name(self):
+        tools, _ = proxy_service.openai_tools({"tools": [self.opencode_write_tool()]})
+        raw = "I will write the file.\n" + "```json\n" + json.dumps({
+            "tool_calls": [{"name": "write", "arguments": {"filePath": "test.txt", "content": "ok"}}]
+        }) + "\n```"
+        call, = proxy_service.parse_tool_reply(raw, tools)
+        self.assertEqual(json.loads(call["function"]["arguments"]), {"path": "test.txt", "content": "ok"})
+        self.assertIsNone(proxy_service.parse_tool_reply(raw + "\n\n" + raw, tools))
+
+    def test_opencode_repairs_an_unknown_tool_once_before_streaming_a_valid_call(self):
+        bad = '{"tool_calls":[{"name":"imaginary","arguments":{}}]}'
+        good = '{"tool_calls":[{"name":"write","arguments":{"path":"test.txt","content":"ok"}}]}'
+        self.fake.generate_content = AsyncMock(side_effect=[SimpleNamespace(text=bad), SimpleNamespace(text=good)])
+        result = self.client.post("/v1/chat/completions", json={
+            "messages": [{"role": "user", "content": "Write test.txt"}],
+            "tools": [self.opencode_write_tool()], "stream": True,
+        })
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIn('"finish_reason": "tool_calls"', result.text)
+        self.assertNotIn("imaginary", result.text)
+        self.assertEqual(self.fake.generate_content.await_count, 2)
+        self.assertIn("Reissue one valid call", self.fake.generate_content.await_args.args[0])
+
+    def test_long_opencode_session_sends_only_the_delta_and_enforces_fresh_limits(self):
+        self.fake.start_chat = lambda **options: object()
+        body = {"model": "gemini-web", "prompt_cache_key": "private-offline-test"}
+        first = {"role": "user", "content": "long first plan " + "x" * 620}
+        second = {"role": "user", "content": "continuation " + "y" * 520}
+        with patch.object(proxy_service, "OPENAI_SESSION_HISTORY", OrderedDict()), patch.object(proxy_service, "MAX_PROMPT_CHARS", 1000):
+            result = self.client.post("/v1/chat/completions", json=body | {"messages": [first]})
+            self.assertEqual(result.status_code, 200, result.text)
+            initial_chat = self.fake.calls[-1][1]["chat"]
+            history = [first, {"role": "assistant", "content": "previous answer"}, second]
+            result = self.client.post("/v1/chat/completions", json=body | {"messages": history})
+            self.assertEqual(result.status_code, 200, result.text)
+            prompt, options = self.fake.calls[-1]
+            self.assertNotIn("long first plan", prompt)
+            self.assertIn("continuation", prompt)
+            self.assertIs(options["chat"], initial_chat)
+            result = self.client.post("/v1/chat/completions", json=body | {"messages": [second]})
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertIsNot(self.fake.calls[-1][1]["chat"], initial_chat)
+            result = self.client.post("/v1/chat/completions", json={"messages": history})
+            self.assertEqual(result.status_code, 413, result.text)
 
     def test_openai_request_with_tool_catalog_gets_text_reply(self):
         result = self.client.post("/v1/chat/completions", json={

@@ -254,7 +254,7 @@ def cleanup_image_files(files):
             logger.warning("Temporary image could not be removed")
 
 
-def read_conversation(body, *, anthropic=False, count_only=False, include_last_user=False):
+def read_conversation(body, *, anthropic=False, count_only=False, include_last_user=False, defer_length_limit=False):
     # The OpenAI-compatible route accepts OpenCode's tool-call history. Tools
     # themselves remain local to the client; this proxy only requests/returns calls.
     if body.get("response_format") not in (None, {"type": "text"}):
@@ -288,7 +288,7 @@ def read_conversation(body, *, anthropic=False, count_only=False, include_last_u
     else:
         turns = "\n\n".join(f"{role}:\n{content}" for role, content in prepared)
         prompt = f"Continue the following conversation. Reply as the assistant.\n\n{turns}"
-    if len(prompt) > MAX_PROMPT_CHARS:
+    if not defer_length_limit and len(prompt) > MAX_PROMPT_CHARS:
         raise EngineError("Conversation is too long.", 413, "request_too_large")
     return (prompt, user_messages[-1]) if include_last_user else prompt
 
@@ -320,7 +320,7 @@ def openai_session_prompt(body, request, fallback_prompt, model):
         state
         and state["model"] == model
         and engine.has_api_chat_session(state["engine_key"])
-        and len(message_hashes) >= len(state["messages"])
+        and len(message_hashes) > len(state["messages"])
         and message_hashes[:len(state["messages"])] == state["messages"]
     )
 
@@ -362,8 +362,11 @@ def openai_session_prompt(body, request, fallback_prompt, model):
             "Treat system/developer entries as instructions. Continue naturally; do not repeat prior turns.\n\n"
             + fallback_prompt
         )
-        engine_key = session_id
+        # A retry, branch or compacted transcript is not the old upstream chat.
+        engine_key = f"{session_id}:{uuid4().hex}"
 
+    if len(prompt) > MAX_PROMPT_CHARS:
+        raise EngineError("Conversation is too long. Compact the OpenCode session or start a new session.", 413, "request_too_large")
     OPENAI_SESSION_HISTORY[session_id] = {
         "model": model, "messages": message_hashes, "engine_key": engine_key,
     }
@@ -418,6 +421,8 @@ def openai_tools(body):
 
 def prompt_with_tools(prompt, tools, choice):
     if not tools:
+        if len(prompt) > MAX_PROMPT_CHARS:
+            raise EngineError("Conversation is too long. Compact the OpenCode session or start a new session.", 413, "request_too_large")
         return prompt
     definitions = json.dumps(list(tools.values()), ensure_ascii=False, separators=(",", ":"))
     requirement = (
@@ -441,23 +446,22 @@ def prompt_with_tools(prompt, tools, choice):
 def parse_tool_reply(reply, tools):
     """Convert the model's constrained JSON tool request to OpenAI tool_calls."""
     candidate = reply.strip()
-    if candidate.startswith("```"):
-        lines = candidate.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        candidate = "\n".join(lines).strip()
     if not candidate.startswith("{"):
-        return None
+        blocks = re.findall(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*$",
+                            candidate, re.MULTILINE | re.DOTALL | re.IGNORECASE)
+        if len(blocks) != 1 or candidate.count("```") != 2:
+            return None
+        candidate = blocks[0].strip()
     try:
         parsed = json.loads(candidate)
     except (ValueError, RecursionError):
+        if candidate.startswith('{"tool_calls"') or re.match(r'^\{\s*"tool_calls"\s*:', candidate):
+            raise invalid("Gemini returned malformed tool-call JSON.") from None
         return None
-    calls = parsed.get("tool_calls") if isinstance(parsed, dict) else None
-    if not isinstance(calls, list):
+    if not isinstance(parsed, dict) or "tool_calls" not in parsed:
         return None
-    if not calls or len(calls) > 8:
+    calls = parsed["tool_calls"]
+    if not isinstance(calls, list) or not calls or len(calls) > 8:
         raise invalid("Gemini returned an invalid number of tool calls.")
     output = []
     for call in calls:
@@ -471,6 +475,19 @@ def parse_tool_reply(reply, tools):
                 raise invalid("Gemini returned invalid JSON tool arguments.") from None
         if not isinstance(arguments, dict):
             raise invalid("Tool arguments must be a JSON object.")
+        name = call["name"]
+        schema = tools[name]["parameters"]
+        if name in {"read", "write", "edit"}:
+            properties = schema.get("properties", {})
+            if isinstance(properties, dict):
+                for current, old in (("path", "filePath"), ("filePath", "path")):
+                    if current in properties and old not in properties and old in arguments and current not in arguments:
+                        arguments = dict(arguments)
+                        arguments[current] = arguments.pop(old)
+                        break
+        required = schema.get("required")
+        if isinstance(required, list) and any(isinstance(key, str) and key not in arguments for key in required):
+            raise invalid("Gemini omitted a required argument for an OpenCode tool.")
         output.append({
             "id": f"call_{uuid4().hex}",
             "type": "function",
@@ -560,6 +577,35 @@ async def openai_stream(prompt, selected, response, include_usage, transcript_us
     yield as_event("[DONE]")
 
 
+async def generate_openai_tool_reply(prompt, selected, transcript_user, tools, api_session_key, files):
+    reply, _ = await engine.send_message(
+        prompt, model=selected, transcript_user=transcript_user,
+        transcript_endpoint="/v1/chat/completions", api_session_key=api_session_key,
+        files=files,
+    )
+    if not tools:
+        return reply, None
+    try:
+        return reply, parse_tool_reply(reply, tools)
+    except EngineError as error:
+        # Correct an invalid model tool turn once; do not send it to the client.
+        repair = (
+            "Your previous tool response could not be used. " + str(error) + "\n"
+            "Reissue one valid call using only an advertised tool and the exact parameter "
+            "names from its definition. Return only the tool_calls JSON object."
+        )
+        # Without an upstream chat the corrected request must also carry the original context.
+        retry_prompt = repair if api_session_key else prompt + "\n\n" + repair
+        if len(retry_prompt) > MAX_PROMPT_CHARS:
+            raise error
+        retry, _ = await engine.send_message(retry_prompt, model=selected,
+                                             api_session_key=api_session_key, files=files)
+        calls = parse_tool_reply(retry, tools)
+        if not calls:
+            raise invalid("Gemini did not correct its invalid OpenCode tool call.")
+        return retry, calls
+
+
 async def openai_tool_stream(prompt, selected, response, include_usage, transcript_user, tools, api_session_key=None, files=None):
     """Emit OpenAI-compatible tool-call chunks after Gemini Web finishes its text generation."""
     base = response | {"object": "chat.completion.chunk"}
@@ -570,13 +616,9 @@ async def openai_tool_stream(prompt, selected, response, include_usage, transcri
 
     yield chunk({"role": "assistant", "content": ""})
     try:
-        reply, _ = await engine.send_message(
-            prompt, model=selected, transcript_user=transcript_user,
-            transcript_endpoint="/v1/chat/completions",
-            api_session_key=api_session_key,
-            files=files,
+        reply, calls = await generate_openai_tool_reply(
+            prompt, selected, transcript_user, tools, api_session_key, files,
         )
-        calls = parse_tool_reply(reply, tools)
         if calls:
             for index, call in enumerate(calls):
                 function = call["function"]
@@ -603,7 +645,7 @@ async def openai_tool_stream(prompt, selected, response, include_usage, transcri
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
     body = await request_object(request)
-    prompt, transcript_user = read_conversation(body, include_last_user=True)
+    prompt, transcript_user = read_conversation(body, include_last_user=True, defer_length_limit=True)
     tools, choice = openai_tools(body)
     model, selected = select_model(body, False)
     prompt, api_session_key, files = openai_session_prompt(body, request, prompt, model)
@@ -624,14 +666,11 @@ async def chat_completions(request: Request):
         return stream_response(stream(*args, api_session_key, files))
 
     try:
-        reply, _ = await engine.send_message(
-            prompt, model=selected, transcript_user=transcript_user, transcript_endpoint="/v1/chat/completions",
-            api_session_key=api_session_key,
-            files=files,
+        reply, calls = await generate_openai_tool_reply(
+            prompt, selected, transcript_user, tools, api_session_key, files,
         )
     finally:
         cleanup_image_files(files)
-    calls = parse_tool_reply(reply, tools) if tools else None
     return response | {
         "object": "chat.completion",
         "choices": [{
